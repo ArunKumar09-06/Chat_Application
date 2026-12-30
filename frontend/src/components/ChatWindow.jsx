@@ -28,35 +28,48 @@ export default function ChatWindow({
   const [showEmojiPicker, setShowEmojiPicker] = useState(false);
   const messagesEndRef = useRef(null);
   const inputRef = useRef(null);
-  const joinedRef = useRef(null);
 
   // Fetch messages and join socket room when conversation changes
   useEffect(() => {
     if (!conversation?._id) return;
 
+    let active = true;
     setMessages([]);
-    setLoading(true);
     setShowEmojiPicker(false);
 
-    // Fetch existing messages
-    API.get(`/messages/${conversation._id}`)
-      .then((res) => {
-        setMessages(res.data.messages || []);
-      })
-      .catch((err) => {
-        console.error("Failed to fetch messages:", err);
-      })
-      .finally(() => {
-        setLoading(false);
-        setTimeout(() => inputRef.current?.focus(), 100);
-      });
+    async function refreshHistory(showLoading = false) {
+      if (showLoading) setLoading(true);
+      try {
+        const response = await API.get(`/messages/${conversation._id}`);
+        if (!active) return;
+        const history = response.data.messages || [];
+        setMessages((current) => {
+          const unique = new Map();
+          [...history, ...current].forEach((message) => {
+            unique.set(message._id, message);
+          });
+          return [...unique.values()].sort(
+            (left, right) =>
+              new Date(left.createdAt).getTime() -
+              new Date(right.createdAt).getTime(),
+          );
+        });
+      } catch (error) {
+        console.error("Failed to fetch messages:", error);
+      } finally {
+        if (active && showLoading) {
+          setLoading(false);
+          setTimeout(() => inputRef.current?.focus(), 100);
+        }
+      }
+    }
 
     // Join socket room function
     const joinRoom = () => {
-      if (socket && socket.connected && conversation?._id) {
+      if (socket?.connected) {
         socket.emit("join-conversation", conversation._id, (response) => {
           if (response?.success) {
-            joinedRef.current = conversation._id;
+            refreshHistory();
           } else {
             console.error("Failed to join room:", response?.message);
           }
@@ -64,15 +77,20 @@ export default function ChatWindow({
       }
     };
 
+    refreshHistory(true);
     if (socket) {
       if (socket.connected) {
         joinRoom();
       }
       socket.on("connect", joinRoom);
       return () => {
+        active = false;
         socket.off("connect", joinRoom);
       };
     }
+    return () => {
+      active = false;
+    };
   }, [conversation?._id, socket]);
 
   // Listen for real-time messages
@@ -126,23 +144,49 @@ export default function ChatWindow({
     setSending(true);
     setNewMessage("");
     setShowEmojiPicker(false);
+    const clientMessageId =
+      globalThis.crypto?.randomUUID?.() ||
+      `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+    const payload = {
+      conversationId: conversation._id,
+      text,
+      clientMessageId,
+    };
 
     try {
       if (socket && socket.connected) {
-        socket.emit(
-          "send-message",
-          { conversationId: conversation._id, text },
-          (response) => {
-            if (!response?.success) {
-              console.error("Socket send failed:", response?.message);
-            }
+        try {
+          const response = await new Promise((resolve, reject) => {
+            socket.timeout(8000).emit("send-message", payload, (error, result) => {
+              if (error) reject(error);
+              else resolve(result);
+            });
+          });
+          if (!response?.success) {
+            throw new Error(response?.message || "Unable to send message");
           }
-        );
+        } catch (socketError) {
+          console.warn("Socket message was not acknowledged; retrying over HTTP.", socketError);
+          const response = await API.post("/messages/", payload);
+          const sentMessage = response.data.sentMessage;
+          if (sentMessage) {
+            setMessages((current) =>
+              current.some((message) => message._id === sentMessage._id)
+                ? current
+                : [...current, sentMessage],
+            );
+          }
+        }
       } else {
-        await API.post("/messages/", {
-          conversationId: conversation._id,
-          text,
-        });
+        const response = await API.post("/messages/", payload);
+        const sentMessage = response.data.sentMessage;
+        if (sentMessage) {
+          setMessages((current) =>
+            current.some((message) => message._id === sentMessage._id)
+              ? current
+              : [...current, sentMessage],
+          );
+        }
       }
     } catch (err) {
       console.error("Failed to send message:", err);
@@ -171,7 +215,7 @@ export default function ChatWindow({
           </p>
           <div className="empty-features-pills">
             <span className="feature-pill">
-              <ShieldCheck size={14} /> End-to-end encrypted
+              <ShieldCheck size={14} /> Member-only conversations
             </span>
             <span className="feature-pill">
               <Sparkles size={14} /> Real-time WebSocket sync

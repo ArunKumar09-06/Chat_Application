@@ -1,6 +1,5 @@
 const mongoose = require("mongoose");
 
-
 const messageSchema = new mongoose.Schema({
     conversation: {
         type: mongoose.Schema.Types.ObjectId,
@@ -19,7 +18,19 @@ const messageSchema = new mongoose.Schema({
         required: true,
         trim: true,
     },
+    clientMessageId: {
+        type: String,
+        maxlength: 100,
+    },
 }, {timestamps: true});
+
+messageSchema.index(
+    { sender: 1, conversation: 1, clientMessageId: 1 },
+    {
+        unique: true,
+        partialFilterExpression: { clientMessageId: { $type: "string" } },
+    },
+);
 
 const Message = mongoose.model("Message", messageSchema);
 

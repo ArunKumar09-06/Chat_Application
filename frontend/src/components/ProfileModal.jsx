@@ -23,9 +23,9 @@ export default function ProfileModal({ onClose }) {
       return;
     }
 
-    // Validate size (5MB max, matching backend)
-    if (selected.size > 5 * 1024 * 1024) {
-      setError("File size must be less than 5MB");
+    // Keep uploads below the Vercel proxy request-body limit.
+    if (selected.size > 4 * 1024 * 1024) {
+      setError("File size must be 4MB or less");
       return;
     }
 

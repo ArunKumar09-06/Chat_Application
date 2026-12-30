@@ -1,23 +1,36 @@
 const multer = require("multer");
 const path = require("path");
+const fs = require("fs");
+
+const uploadDirectory = path.resolve(__dirname, "../../public/uploads/profilePictures");
+fs.mkdirSync(uploadDirectory, { recursive: true });
 
 const storage = multer.diskStorage({
   destination: (req, file, cb) => {
-    cb(null, "public/uploads/profilePictures");
+    cb(null, uploadDirectory);
   },
 
   filename: (req, file, cb) => {
-    const extension = path.extname(file.originalname);
-    const filename = `${Date.now()}-${Math.round(Math.random() * 1e9)}${extension}}`;
+    const extensionsByType = {
+      "image/jpeg": ".jpg",
+      "image/png": ".png",
+      "image/webp": ".webp",
+    };
+    const extension = extensionsByType[file.mimetype];
+    const filename = `${Date.now()}-${Math.round(Math.random() * 1e9)}${extension}`;
     cb(null, filename);
   },
 });
 
 const fileFilter = (req, file, cb) => {
-  console.log("File Received: ", file);
-  const allowedTypes = ["image/jpeg", "image/png", "image/webp"];
+  const allowedTypes = {
+    "image/jpeg": [".jpg", ".jpeg"],
+    "image/png": [".png"],
+    "image/webp": [".webp"],
+  };
+  const extensions = allowedTypes[file.mimetype];
 
-  if (allowedTypes.includes(file.mimetype)) {
+  if (extensions?.includes(path.extname(file.originalname).toLowerCase())) {
     cb(null, true);
   } else {
     cb(new Error("Only JPEG, PNG and WEBP images are allowed"), false);
@@ -28,7 +41,7 @@ const uploadProfilePicture = multer({
   storage,
   fileFilter,
   limits: {
-    fileSize: 5 * 1024 * 1024,
+    fileSize: 4 * 1024 * 1024,
   },
 });
 

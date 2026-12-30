@@ -1,13 +1,25 @@
 const mongoose = require("mongoose");
 const Message = require("../models/Message");
 const Conversation = require("../models/Conversation");
+const { createMessage } = require("../services/messages");
 
 async function handleSendMessage(req, res) {
   try {
-    const { conversationId, text } = req.body;
+    const { conversationId, text, clientMessageId } = req.body;
     if (!conversationId || typeof text !== "string" || !text.trim()) {
       return res.status(400).json({
         message: "Conversation ID and message text are required",
+      });
+    }
+
+    if (
+      clientMessageId !== undefined &&
+      (typeof clientMessageId !== "string" ||
+        !clientMessageId.trim() ||
+        clientMessageId.length > 100)
+    ) {
+      return res.status(400).json({
+        message: "Invalid client message ID",
       });
     }
 
@@ -35,22 +47,20 @@ async function handleSendMessage(req, res) {
       });
     }
 
-    const sentMessage = await Message.create({
-      conversation: conversationId,
-      sender: req.user.id,
+    const sentMessage = await createMessage({
+      conversationId,
+      senderId: req.user.id,
       text: text.trim(),
+      clientMessageId: clientMessageId?.trim(),
     });
-
-    conversation.updatedAt = new Date();
-    await conversation.save();
-
-    await sentMessage.populate("sender", "name profilePicture");
+    req.app.get("io").to(conversationId).emit("new-message", sentMessage);
 
     return res.status(200).json({
       message: "Message sent successfully",
       sentMessage,
     });
   } catch (error) {
+    console.error("Send Message Error:", error);
     return res.status(500).json({
       message: "Unable to send message",
     });

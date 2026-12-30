@@ -6,18 +6,20 @@ const {
      handleLogout,
      handleProfilePicture,
      handleGetCurrentUser,
-     handleGetAllUsers
+     handleGetAllUsers,
+     handleIssueSocketToken
 } = require("../controllers/auth.controller");
 
-const { authenticateUser } = require("../middlewares/auth");
+const { authenticateUser } = require("../middlewares/auth.js");
 const upload = require("../middlewares/multer.js")
 const router = express.Router();
 
 router.get("/me", authenticateUser, handleGetCurrentUser);
 router.get("/users", authenticateUser, handleGetAllUsers);
+router.post("/socket-token", authenticateUser, handleIssueSocketToken);
 router.post("/register", handleUserRegistration);
 router.post("/login", handleUserLogin);
-router.post("/logout", authenticateUser, handleLogout);
+router.post("/logout", handleLogout);
 router.patch("/profile-picture",
              authenticateUser,
              upload.single("profilePicture"),

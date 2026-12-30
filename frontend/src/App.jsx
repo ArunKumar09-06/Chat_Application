@@ -3,6 +3,7 @@ import { AuthProvider, useAuth } from "./context/AuthContext";
 import Login from "./pages/Login";
 import Register from "./pages/Register";
 import Chat from "./pages/Chat";
+import Landing from "./pages/Landing";
 import "./App.css";
 
 function ProtectedRoute({ children }) {
@@ -49,6 +50,10 @@ function App() {
       <BrowserRouter>
         <Routes>
           <Route
+            path="/"
+            element={<Landing />}
+          />
+          <Route
             path="/login"
             element={
               <PublicRoute>
@@ -72,7 +77,7 @@ function App() {
               </ProtectedRoute>
             }
           />
-          <Route path="*" element={<Navigate to="/chat" replace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>
     </AuthProvider>

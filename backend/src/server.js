@@ -2,45 +2,64 @@ require("dotenv").config();
 
 const http = require("http");
 const { Server } = require("socket.io");
-const cookieParser = require("cookie-parser");
 const jwt = require("jsonwebtoken");
 const mongoose = require("mongoose");
 
 const Conversation = require("./models/Conversation.js");
-const connectDB = require("./config/db.js");
-const app = require("./app");
 const Message = require("./models/Message.js");
+const connectDB = require("./config/db.js");
+const { getAllowedOrigins, isAllowedOrigin } = require("./config/origins.js");
+const app = require("./app");
+const { createMessage } = require("./services/messages.js");
 
 const PORT = process.env.PORT || 5000;
+
+if (!process.env.JWT_SECRET) {
+  throw new Error("JWT_SECRET must be configured");
+}
+if (!process.env.MONGO_URL) {
+  throw new Error("MONGO_URL must be configured");
+}
+getAllowedOrigins();
 
 const httpServer = http.createServer(app);
 
 const io = new Server(httpServer, {
   cors: {
-    origin: ["http://localhost:5173", "http://localhost:5000"],
+    origin(origin, callback) {
+      if (isAllowedOrigin(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error("Origin not allowed"));
+    },
     methods: ["GET", "POST"],
     credentials: true,
+  },
+  allowRequest(request, callback) {
+    callback(null, isAllowedOrigin(request.headers.origin));
   },
 });
 
 app.set("io", io);
 
-io.engine.use(cookieParser());
-
 io.use((socket, next) => {
-  const token = socket.request.cookies?.token;
+  const token = socket.handshake.auth?.token;
 
   if (!token) {
     return next(new Error("Unauthorized"));
   }
 
   try {
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    socket.user = decoded;
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, {
+      audience: "chat-socket",
+    });
+    if (decoded.tokenUse !== "socket" || !decoded.id) {
+      return next(new Error("Unauthorized"));
+    }
+    socket.user = { id: decoded.id };
     return next();
-  } catch (error) {
-    return next(new Error("Invalid or expired token"));
+  } catch {
+    return next(new Error("Invalid or expired socket token"));
   }
 });
 
@@ -50,9 +69,10 @@ io.on("connection", (socket) => {
   socket.on(
     "join-conversation",
     async (conversationId, callback = () => {}) => {
+      const respond = typeof callback === "function" ? callback : () => {};
       try {
         if (!mongoose.isValidObjectId(conversationId)) {
-          return callback({
+          return respond({
             success: false,
             message: "Invalid conversation Id",
           });
@@ -64,7 +84,7 @@ io.on("connection", (socket) => {
         });
 
         if (!conversation) {
-          return callback({
+          return respond({
             success: false,
             message: "You are not allowed to join this conversation",
           });
@@ -76,12 +96,12 @@ io.on("connection", (socket) => {
           `User ${socket.user.id} joined conversation ${conversationId}`,
         );
 
-        return callback({
+        return respond({
           success: true,
           message: "Joined conversation successfully",
         });
-      } catch (error) {
-        return callback({
+      } catch {
+        return respond({
           success: false,
           message: "Unable to join conversation",
         });
@@ -91,19 +111,33 @@ io.on("connection", (socket) => {
 
   socket.on(
     "send-message",
-    async ({ conversationId, text }, callback = () => {}) => {
+    async (payload, callback = () => {}) => {
+      const respond = typeof callback === "function" ? callback : () => {};
       try {
+        const { conversationId, text, clientMessageId } = payload || {};
         if (!mongoose.isValidObjectId(conversationId)) {
-          return callback({
+          return respond({
             success: false,
             message: "Invalid conversation ID",
           });
         }
 
-        if (!text || !text.trim()) {
-          return callback({
+        if (typeof text !== "string" || !text.trim()) {
+          return respond({
             success: false,
             message: "Message cannot be empty",
+          });
+        }
+
+        if (
+          clientMessageId !== undefined &&
+          (typeof clientMessageId !== "string" ||
+            !clientMessageId.trim() ||
+            clientMessageId.length > 100)
+        ) {
+          return respond({
+            success: false,
+            message: "Invalid client message ID",
           });
         }
 
@@ -113,30 +147,28 @@ io.on("connection", (socket) => {
         });
 
         if (!conversation) {
-          return callback({
+          return respond({
             success: false,
             message:
               "You are not allowed to send messages in this conversation",
           });
         }
 
-        const message = await Message.create({
-          conversation: conversationId,
-          sender: socket.user.id,
+        const message = await createMessage({
+          conversationId,
+          senderId: socket.user.id,
           text: text.trim(),
+          clientMessageId: clientMessageId?.trim(),
         });
-
-        await message.populate("sender", "name email profilePicture");
-
         io.to(conversationId).emit("new-message", message);
 
-        return callback({
+        return respond({
           success: true,
           message: "Message sent successfully",
         });
       } catch (error) {
         console.error("Send Message Error:", error);
-        return callback({
+        return respond({
           success: false,
           message: "Unable to send message",
         });
@@ -152,12 +184,14 @@ io.on("connection", (socket) => {
 const StartServer = async () => {
   try {
     await connectDB();
+    await Message.init();
 
     httpServer.listen(PORT, () => {
       console.log(`Server running on ${PORT}`);
     });
   } catch (error) {
     console.error("Failed to start the server: ", error);
+    process.exitCode = 1;
   }
 };
 

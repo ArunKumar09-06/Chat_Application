@@ -1,17 +1,39 @@
 const User = require("../models/User");
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
+const fs = require("fs");
 
+const AUTH_COOKIE_MAX_AGE = 7 * 24 * 60 * 60 * 1000;
+const authCookieOptions = {
+     httpOnly: true,
+     secure: process.env.NODE_ENV === "production",
+     sameSite: "lax",
+     path: "/",
+     maxAge: AUTH_COOKIE_MAX_AGE
+};
+const clearAuthCookieOptions = {
+     httpOnly: authCookieOptions.httpOnly,
+     secure: authCookieOptions.secure,
+     sameSite: authCookieOptions.sameSite,
+     path: authCookieOptions.path
+};
 
 async function handleUserRegistration(req, res) {
      try {
-          const { name, email, password } = req.body;
-          if (!name || !email || !password) {
+          const { name, email, password } = req.body || {};
+          if (
+               typeof name !== "string" ||
+               typeof email !== "string" ||
+               typeof password !== "string" ||
+               !name.trim() ||
+               !email.trim() ||
+               !password
+          ) {
                return res.status(400).json({
                     message: "Some required fields are missing"
                });
           }
-          const normalizedEmail = email.toLowerCase();
+          const normalizedEmail = email.trim().toLowerCase();
           const existinguser = await User.findOne({
                email: normalizedEmail,
           });
@@ -25,8 +47,8 @@ async function handleUserRegistration(req, res) {
           const hashedPassword = await bcrypt.hash(password, 10);
 
           const user = await User.create({
-               name,
-               email,
+               name: name.trim(),
+               email: normalizedEmail,
                password: hashedPassword
           })
 
@@ -50,7 +72,12 @@ async function handleUserRegistration(req, res) {
 async function handleUserLogin(req, res) {
      try {
           const body = req.body
-          const email = body.email.toLowerCase();
+          if (typeof body?.email !== "string" || typeof body.password !== "string") {
+               return res.status(400).json({
+                    message: "Email and password are required"
+               });
+          }
+          const email = body.email.trim().toLowerCase();
           const password = body.password;
           const user = await User.findOne({
                email
@@ -84,12 +111,7 @@ async function handleUserLogin(req, res) {
                }
           )
           
-          res.cookie("token", token, {
-               httpOnly: true,
-               secure: false,
-               sameSite:  "lax",
-               maxAge: 7 * 24 * 60 * 60 * 1000
-          });
+          res.cookie("token", token, authCookieOptions);
 
           return res.status(200).json({
                message: "Login successful",
@@ -109,7 +131,7 @@ async function handleUserLogin(req, res) {
 
 async function handleLogout(req, res){
      try{
-          res.clearCookie("token");
+          res.clearCookie("token", clearAuthCookieOptions);
           return res.status(200).json({
                message: "Logout Successful"
           });
@@ -127,6 +149,35 @@ async function handleProfilePicture(req, res) {
           if(!req.file){
                return res.status(400).json({
                     message: "Profile picture is required"
+               });
+          }
+
+          const file = await fs.promises.open(req.file.path, "r");
+          let header;
+          try {
+               header = Buffer.alloc(12);
+               await file.read(header, 0, header.length, 0);
+          } finally {
+               await file.close();
+          }
+
+          const validSignature =
+               (req.file.mimetype === "image/jpeg" &&
+                    header[0] === 0xff &&
+                    header[1] === 0xd8 &&
+                    header[2] === 0xff) ||
+               (req.file.mimetype === "image/png" &&
+                    header.subarray(0, 8).equals(
+                         Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+                    )) ||
+               (req.file.mimetype === "image/webp" &&
+                    header.toString("ascii", 0, 4) === "RIFF" &&
+                    header.toString("ascii", 8, 12) === "WEBP");
+
+          if (!validSignature) {
+               await fs.promises.unlink(req.file.path);
+               return res.status(400).json({
+                    message: "The uploaded file is not a valid JPEG, PNG or WEBP image"
                });
           }
 
@@ -159,9 +210,26 @@ async function handleProfilePicture(req, res) {
           });
 
      } catch(error){
-          console.error("Profile Picture Error: ", err);
+          console.error("Profile Picture Error: ", error);
           return res.status(500).json({
                message: "Error while updating profile picture"
+          });
+     }
+}
+
+async function handleIssueSocketToken(req, res) {
+     try {
+          const token = jwt.sign(
+               { id: req.user.id, tokenUse: "socket" },
+               process.env.JWT_SECRET,
+               { expiresIn: "60s", audience: "chat-socket" }
+          );
+
+          return res.status(200).json({ token });
+     } catch (error) {
+          console.error("Socket token error:", error);
+          return res.status(500).json({
+               message: "Unable to authorize the messaging connection"
           });
      }
 }
@@ -197,7 +265,7 @@ async function handleGetAllUsers(req, res){
      try{
           const users = await User.find({
                _id: {$ne : req.user.id},
-          }).select("-password");
+          }).select("name email profilePicture isOnline lastSeen");
 
           return res.status(200).json({
                message: "Users fetched successfully",
@@ -216,5 +284,6 @@ module.exports = {
      handleLogout,
      handleProfilePicture,
      handleGetCurrentUser,
-     handleGetAllUsers
+     handleGetAllUsers,
+     handleIssueSocketToken
 }

@@ -1,6 +1,5 @@
 import { useState } from "react";
-
-const BACKEND_URL = "http://localhost:5000";
+import { BACKEND_URL } from "../config";
 
 // Curated avatar gradient palettes based on name
 const AVATAR_GRADIENTS = [
@@ -46,7 +45,7 @@ export default function UserAvatar({
 
   function getImageUrl(path) {
     if (!path) return null;
-    if (path.startsWith("http")) return path;
+    if (/^https?:\/\//i.test(path)) return path;
     const cleanPath = path.startsWith("/") ? path.slice(1) : path;
     return `${BACKEND_URL}/${cleanPath}`;
   }
